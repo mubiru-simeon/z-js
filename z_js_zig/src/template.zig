@@ -67,7 +67,7 @@ pub const Template = struct {
 /// Parse a template literal into an AST.
 /// `full_string` is the assembled template string (after value interpolation in JS).
 /// Returns the root AST node.
-pub fn parse(full_string: []const u8, _: []const FnSlot, _: []const ElementSlot) !Node {
+pub fn parse(full_string: []const u8, functions: []const FnSlot, elements: []const ElementSlot) !Node {
     const trimmed = std.mem.trim(u8, full_string, " \n\r\t");
 
     // Handle text-only templates
@@ -102,6 +102,8 @@ pub fn parse(full_string: []const u8, _: []const FnSlot, _: []const ElementSlot)
         parse_source = try buf.ownedSlice();
         table_wrapper_alloc = parse_source;
     }
+    // errdefer is OUTSIDE the if block so it stays active across parseTag()
+    errdefer if (table_wrapper_alloc) |a| utils.allocator().free(a);
 
     // Simple tag-based parser (replaces DOMParser from JS since we're in WASM)
     // We parse recursively: find the first tag, extract its attributes and children.
@@ -110,16 +112,39 @@ pub fn parse(full_string: []const u8, _: []const FnSlot, _: []const ElementSlot)
     // If we wrapped in a <table>, unwrap: the real root is the first child of <table>
     if (needs_table_wrapper and node.children.items.len > 0) {
         const unwrapped = node.children.items[0];
-        // Move the unwrapped node's resources out before the parent is freed
-        if (table_wrapper_alloc) |alloced| {
-            utils.allocator().free(alloced);
+        // Attach top-level function/element slots BEFORE cleanup
+        // (if this errors, the cleanup errdefer handles table_wrapper_alloc)
+        for (functions) |fs| try unwrapped.functions.append(fs);
+        for (elements) |es| try unwrapped.elements.append(es);
+        // Free the table wrapper string
+        if (table_wrapper_alloc) |a| utils.allocator().free(a);
+        table_wrapper_alloc = null;
+        // Free the parent wrapper node (but not the returned child)
+        // node.deinit() would free the child too, so we manually deinit
+        // everything except items[0].
+        const alloc = utils.allocator();
+        alloc.free(node.tag);
+        alloc.free(node.content);
+        {
+            var it = node.attributes.iterator();
+            while (it.next()) |entry| {
+                alloc.free(@constCast(entry.key_ptr.*));
+                alloc.free(@constCast(entry.value_ptr.*));
+            }
         }
+        node.attributes.deinit();
+        // Deinit children[1..], then deinit the ArrayList
+        for (node.children.items[1..]) |*child| child.deinit();
+        node.children.deinit(alloc);
+        node.functions.deinit(alloc);
+        node.elements.deinit(alloc);
         return unwrapped;
     }
 
-    if (table_wrapper_alloc) |alloced| {
-        utils.allocator().free(alloced);
-    }
+    // Normal path: attach function/element slots, then free the wrapper string
+    for (functions) |fs| try node.functions.append(fs);
+    for (elements) |es| try node.elements.append(es);
+    if (table_wrapper_alloc) |a| utils.allocator().free(a);
 
     return node;
 }
