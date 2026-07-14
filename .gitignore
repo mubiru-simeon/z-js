@@ -1,3 +1,8 @@
 example-dev/node_modules
 examples/todo-app/node_modules
 node_modules
+
+# Zig build artifacts (z_js_zig/)
+.zig-cache/
+zig-out/
+*.wasm

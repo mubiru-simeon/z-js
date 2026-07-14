@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Z.Js + Zig — Demo</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      font-family: 'Courier New', Courier, monospace;
+      font-weight: 500;
+      width: 100%;
+      display: grid;
+      place-items: center;
+      min-height: 100dvh;
+      margin: 0;
+      background: #f6f6f2;
+      scroll-behavior: smooth;
+    }
+    #root {
+      width: 80%;
+      max-width: 800px;
+      background: #fff;
+      padding: 2rem 4rem;
+      border-radius: 4px;
+      box-shadow: rgba(0,0,0,0.24) 0px 3px 8px;
+    }
+    h1 { color: #2c3128; }
+    button {
+      padding: 0.5rem 1rem;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.2s;
+    }
+    button:active { transform: scale(0.96); }
+    .primary { background: #7ea951; color: #fff; }
+    .secondary { background: #575f51; color: #fff; }
+    .status { color: #575f51; font-size: 0.9rem; margin-top: 1rem; }
+    .error { color: #c0392b; background: #fdecea; padding: 0.5rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <h1>Loading Z.Js + Zig...</h1>
+    <p class="status">Make sure you ran <code>zig build</code> first and are serving via a local HTTP server.</p>
+  </div>
+
+  <script type="module">
+    import initZJs from './js/bridge.js';
+
+    async function main() {
+      const statusEl = document.querySelector('#root');
+
+      try {
+        // 1. Fetch the compiled WASM module
+        const wasmUrl = new URL('./zig-out/bin/z-js.wasm', import.meta.url).href;
+        const response = await fetch(wasmUrl);
+        if (!response.ok) {
+          statusEl.innerHTML = `
+            <h1>WASM not found</h1>
+            <p class="error">Could not load zig-out/bin/z-js.wasm (HTTP ${response.status})</p>
+            <p>Run <code>zig build -Drelease</code> in the z_js_zig directory, then serve via HTTP.</p>
+          `;
+          return;
+        }
+        const wasmBytes = await response.arrayBuffer();
+        const wasmModule = await WebAssembly.compile(wasmBytes);
+
+        // 2. Initialize the Z.Js Zig bridge
+        const z = await initZJs(wasmModule);
+
+        // 3. Define routes
+        const Home = () => {
+          const container = document.createElement('div');
+          container.innerHTML = `
+            <h1>Hello from Zig!</h1>
+            <p>Z.Js Framework running via WebAssembly 🎉</p>
+            <p>This component was rendered through the Zig/WASM port.</p>
+            <div style="margin-top:1rem;display:flex;gap:0.5rem">
+              <button class="primary" id="btnCount">Count: 0</button>
+              <button class="secondary" id="btnReset">Reset</button>
+            </div>
+            <p class="status">Framework v0.0.8 — Zig/WASM Port</p>
+          `;
+
+          let count = 0;
+          const btnCount = container.querySelector('#btnCount');
+          const btnReset = container.querySelector('#btnReset');
+
+          btnCount.addEventListener('click', () => {
+            count++;
+            btnCount.textContent = `Count: ${count}`;
+          });
+
+          btnReset.addEventListener('click', () => {
+            count = 0;
+            btnCount.textContent = `Count: 0`;
+          });
+
+          return container;
+        };
+
+        const About = () => {
+          const el = document.createElement('div');
+          el.innerHTML = `
+            <h1>About Z.Js</h1>
+            <p>The literally low mental overhead JS framework — now in Zig!</p>
+            <p><strong>Architecture:</strong></p>
+            <ul>
+              <li>Zig compiled to WebAssembly for core logic</li>
+              <li>JavaScript glue for DOM operations</li>
+              <li>State management via State Radio channels</li>
+              <li>CSS-in-JS with DJB2 hashing</li>
+              <li>SPA routing with pushState/popstate</li>
+            </ul>
+            <button class="primary" id="btnBack">Back</button>
+          `;
+          el.querySelector('#btnBack').addEventListener('click', () => {
+            history.pushState({}, '', '/');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          });
+          return el;
+        };
+
+        const NotFound = () => {
+          const el = document.createElement('div');
+          el.innerHTML = `
+            <h1>404 — Not Found</h1>
+            <p>The page you're looking for doesn't exist.</p>
+            <button class="primary" id="btnHome">Go Home</button>
+          `;
+          el.querySelector('#btnHome').addEventListener('click', () => {
+            history.pushState({}, '', '/');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          });
+          return el;
+        };
+
+        // 4. Render the app
+        const routes = [
+          { route: '/', component: Home },
+          { route: '/about', component: About },
+          { route: '/*', component: NotFound },
+        ];
+
+        const root = document.querySelector('#root');
+        z.render(root, routes);
+
+        // 5. Set up basic nav links (z-link isn't registered in this demo;
+        //    the router handles popstate, so we use manual <a> tags)
+        const nav = document.createElement('div');
+        nav.style.cssText = 'display:flex;gap:1rem;margin-bottom:1.5rem;border-bottom:2px solid #dae3d1;padding-bottom:0.75rem';
+        nav.innerHTML = `
+          <a href="/" data-nav style="text-decoration:none;color:#575f51;font-weight:600">Home</a>
+          <a href="/about" data-nav style="text-decoration:none;color:#575f51;font-weight:600">About</a>
+          <a href="/nonexistent" data-nav style="text-decoration:none;color:#575f51;font-weight:600">Bad Link</a>
+        `;
+        root.prepend(nav);
+
+        // Intercept nav clicks for SPA behavior
+        document.querySelectorAll('[data-nav]').forEach(link => {
+          link.addEventListener('click', (e) => {
+            e.preventDefault();
+            const path = link.getAttribute('href');
+            history.pushState({}, '', path);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          });
+        });
+
+        console.log('Z.Js + Zig app running!');
+
+      } catch (err) {
+        statusEl.innerHTML = `
+          <h1>Error</h1>
+          <p class="error">${err.message}</p>
+          <pre style="background:#f5f5f5;padding:1rem;overflow:auto;font-size:0.85rem">${err.stack || ''}</pre>
+        `;
+        console.error('Z.Js init failed:', err);
+      }
+    }
+
+    main();
+  </script>
+</body>
+</html>
